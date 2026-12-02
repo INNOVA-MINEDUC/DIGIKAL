@@ -18,12 +18,12 @@
     <!-- Barra de filtros -->
     <div class="tabla-filtros">
            
-           <v-text-field
-           v-model="busqueda"
-           label="Nombre Establecimiento"
-           placeholder="Nombre del establecimiento"
-           prepend-inner-icon="mdi-magnify"
-           variant="outlined"
+      <v-text-field
+        v-model="busqueda"
+        label="Nombre Establecimiento"
+        placeholder="Nombre del establecimiento"
+        prepend-inner-icon="mdi-magnify"
+        variant="outlined"
         density="compact"
         hide-details
         clearable
