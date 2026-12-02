@@ -8,7 +8,7 @@ import { useMapStore } from "@/stores/mapStore"
 import * as am5 from "@amcharts/amcharts5"
 import * as am5map from "@amcharts/amcharts5/map"
 import am5themes_Animated from "@amcharts/amcharts5/themes/Animated"
-import { onMounted, onBeforeUnmount } from "vue"
+import { onMounted, onBeforeUnmount, watch } from "vue"
 import { useEstablecimientosStore } from '@/stores/escuelasStore'
 
 import guatemalaDepartamentos from "../helpers/Departamentos2.json"
@@ -22,6 +22,7 @@ const nombreDep = (dc) => dc?.departamen || dc?.properties?.departamen || ""
 const nombreMun = (dc) => dc?.municipio || dc?.properties?.municipio || ""
 
 let root
+let detenerSeguimiento = null
 
 onMounted(() => {
   root = am5.Root.new("chartdivmap")
@@ -137,6 +138,11 @@ onMounted(() => {
 
   let lastDepartamentoDataItem = null
 
+  // Lo que el mapa muestra en este momento. Sirve para que, cuando el mapStore
+  // cambia por un clic en el propio mapa, el seguimiento de abajo no vuelva a
+  // hacer el mismo zoom.
+  let vista = { dep: null, mun: null }
+
   // Zoom a un departamento + mostrar sus municipios. `cargarDatos` distingue el
   // clic del usuario (pide datos, resetea a página 1) de la restauración al
   // volver del detalle (sólo visual: los datos y la página ya están en el store).
@@ -145,6 +151,7 @@ onMounted(() => {
     if (cargarDatos) handleSelection("departamento", data)
 
     lastDepartamentoDataItem = dataItem
+    vista = { dep: nombreDep(data), mun: null }
 
     const depData = norm(nombreDep(data))
     const filtered = guatemalaMunicipios.features.filter(
@@ -171,6 +178,7 @@ onMounted(() => {
   const mostrarMunicipio = (dataItem, { cargarDatos = false } = {}) => {
     const data = dataItem.dataContext
     if (cargarDatos) handleSelection("municipio", data)
+    vista = { dep: nombreDep(data), mun: nombreMun(data) }
 
     const munData = norm(nombreMun(data))
     const filtered = guatemalaMunicipios.features.filter(
@@ -197,22 +205,30 @@ onMounted(() => {
   })
 
 
+  // Vista completa del país.
+  const mostrarPais = () => {
+    vista = { dep: null, mun: null }
+    chart.goHome()
+    departamentosSeries.show()
+    municipiosSeries.hide()
+    municipioSeleccionadoSeries.hide()
+    backContainer.hide()
+  }
+
   backContainer.events.on("click", () => {
     if (municipioSeleccionadoSeries.get("visible")) {
       municipioSeleccionadoSeries.hide()
       municipiosSeries.show()
 
       if (lastDepartamentoDataItem) {
+        vista = { dep: nombreDep(lastDepartamentoDataItem.dataContext), mun: null }
         departamentosSeries.zoomToDataItem(lastDepartamentoDataItem)
         handleSelection("departamento", {
           departamen: lastDepartamentoDataItem.dataContext.departamen
         })
       }
     } else {
-      chart.goHome()
-      departamentosSeries.show()
-      municipiosSeries.hide()
-      backContainer.hide()
+      mostrarPais()
 
       mapStore.reset()
 
@@ -220,6 +236,42 @@ onMounted(() => {
 
     }
   })
+
+  // ── Seguimiento del filtro de ubicación ──────────────────────────────────
+  // Los selectores de departamento y municipio del dashboard escriben en el
+  // mapStore y piden los datos. Aquí sólo se mueve el mapa para que muestre lo
+  // mismo; si ya lo muestra (porque el cambio vino de un clic en el mapa), no
+  // se hace nada.
+  const irA = (dep, mun) => {
+    if (norm(dep) === norm(vista.dep) && norm(mun) === norm(vista.mun)) return
+    if (!dep) return mostrarPais()
+
+    const diDep = departamentosSeries.dataItems.find(
+      (di) => norm(nombreDep(di.dataContext)) === norm(dep)
+    )
+    if (!diDep) return
+
+    municipioSeleccionadoSeries.hide()
+
+    // El municipio se busca cuando la serie termine de cargar los municipios
+    // del departamento, igual que en la restauración de más abajo.
+    if (mun) {
+      const disposer = municipiosSeries.events.on("datavalidated", () => {
+        disposer.dispose()
+        const diMun = municipiosSeries.dataItems.find(
+          (di) => norm(nombreMun(di.dataContext)) === norm(mun)
+        )
+        if (diMun) mostrarMunicipio(diMun)
+      })
+    }
+
+    mostrarDepartamento(diDep)
+  }
+
+  detenerSeguimiento = watch(
+    () => [mapStore.departamento, mapStore.municipio],
+    ([dep, mun]) => irA(dep, mun)
+  )
 
   // ── Restauración de la vista del mapa ────────────────────────────────────
   // Al volver del detalle (o tras un F5) se reconstruye el mapa desde cero. Si
@@ -256,6 +308,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  if (detenerSeguimiento) detenerSeguimiento()
   if (root) root.dispose()
 })
 </script>

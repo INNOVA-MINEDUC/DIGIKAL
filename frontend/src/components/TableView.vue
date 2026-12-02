@@ -17,12 +17,13 @@
 
     <!-- Barra de filtros -->
     <div class="tabla-filtros">
-      <v-text-field
-        v-model="busqueda"
-        label="Nombre Establecimiento"
-        placeholder="Nombre del establecimiento"
-        prepend-inner-icon="mdi-magnify"
-        variant="outlined"
+           
+           <v-text-field
+           v-model="busqueda"
+           label="Nombre Establecimiento"
+           placeholder="Nombre del establecimiento"
+           prepend-inner-icon="mdi-magnify"
+           variant="outlined"
         density="compact"
         hide-details
         clearable
@@ -44,6 +45,8 @@
         @keyup.enter="aplicarFiltros"
         @click:clear="limpiarCodigo"
       />
+      
+      <FiltroUbicacion />
 
       <v-switch
         v-model="dotado"
@@ -153,9 +156,12 @@
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useEstablecimientosStore } from '../stores/escuelasStore'
+import { useMapStore } from '@/stores/mapStore'
+import FiltroUbicacion from './FiltroUbicacion.vue'
 
 const router = useRouter()
 const store  = useEstablecimientosStore()
+const mapStore = useMapStore()
 const items  = computed(() => store.getAll)
 
 // Estado local de los filtros de la tabla, inicializado desde el store.
@@ -213,12 +219,23 @@ function limpiarBusqueda() {
   aplicarFiltros()
 }
 
+// Limpia todos los filtros, incluida la ubicación: el mapa vuelve a la vista
+// del país porque sigue al mapStore. Se pide una sola vez con todo en blanco.
 function limpiarFiltros() {
   dotado.value = false
   conectividad.value = false
   codigoMineduc.value = ''
   busqueda.value = ''
-  aplicarFiltros()
+  mapStore.reset()
+  store.fetchDashboard({
+    dept: null,
+    muni: null,
+    dotado: false,
+    conectividad: false,
+    codigoMineduc: '',
+    busqueda: '',
+    pagina: 1,
+  })
 }
 
 // La v-data-table-server avisa cuando cambia la página. Se pide esa página al

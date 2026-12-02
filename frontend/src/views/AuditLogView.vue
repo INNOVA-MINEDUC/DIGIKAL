@@ -16,6 +16,21 @@
             </div>
           </div>
         </v-col>
+        <!-- Exporta TODOS los registros de los filtros aplicados (no sólo la
+             página visible). La descarga queda registrada en la propia
+             bitácora con el nombre y el correo de quien la hizo. -->
+        <v-col cols="12" md="6" class="d-flex justify-md-end">
+          <v-btn
+            color="#b91c1c"
+            variant="flat"
+            prepend-icon="mdi-file-pdf-box"
+            :loading="exportando"
+            :disabled="total === 0"
+            @click="exportarPdf"
+          >
+            Exportar PDF
+          </v-btn>
+        </v-col>
       </v-row>
     </v-card>
 
@@ -128,6 +143,9 @@
 
 <script setup>
 import { ref, reactive, onMounted } from 'vue';
+import Swal from 'sweetalert2'
+import { jsPDF } from 'jspdf'
+import autoTable from 'jspdf-autotable'
 import api from '@/helpers/api.js'
 
 const API_URL = "/api/v1/audit"
@@ -137,8 +155,10 @@ const page = ref(1);
 const totalPages = ref(1);
 const total = ref(0);
 const PER_PAGE = 10;
+const exportando = ref(false);
 
-const modules = ['AUTH', 'USERS', 'EQUIPOS', 'DOTACIONES', 'UPLOAD', 'PROYECTOS', 'REPORTES', 'CIUDADANIA_SERIE'];
+// AUDITORIA: las exportaciones de esta misma bitácora a PDF.
+const modules = ['AUTH', 'USERS', 'EQUIPOS', 'DOTACIONES', 'UPLOAD', 'PROYECTOS', 'REPORTES', 'CIUDADANIA_SERIE', 'AUDITORIA'];
 const actions = [
   'LOGIN_SUCCESS', 'LOGIN_FAILED',
   'USER_CREATED', 'USER_UPDATED', 'USER_DELETED',
@@ -156,33 +176,147 @@ const filters = reactive({
   action: null,
 });
 
+/* Filtros que se aplicaron con el botón Filtrar. La tabla, la paginación y el
+   PDF usan estos y no lo que esté escrito en los campos: si alguien cambia una
+   fecha sin pulsar Filtrar, el PDF tiene que seguir coincidiendo con la tabla
+   que está viendo. */
+const aplicados = reactive({ startDate: '', endDate: '', module: null, action: null });
+
+const paramsDeFiltros = () => {
+  const params = {};
+  if (aplicados.startDate) params.startDate = aplicados.startDate;
+  if (aplicados.endDate) params.endDate = aplicados.endDate;
+  if (aplicados.module) params.module = aplicados.module;
+  if (aplicados.action) params.action = aplicados.action;
+  return params;
+};
+
 const formatDate = (value) => {
   if (!value) return '';
   return new Date(value).toLocaleString('es-GT');
 };
 
+const mensajeDeError = (error, porDefecto) => error?.response?.data?.message || porDefecto;
+
 const getLogs = async () => {
   try {
-    const params = { page: page.value, limit: PER_PAGE };
-
-    if (filters.startDate) params.startDate = filters.startDate;
-    if (filters.endDate) params.endDate = filters.endDate;
-    if (filters.module) params.module = filters.module;
-    if (filters.action) params.action = filters.action;
-
-    const res = await api.get(API_URL, { params });
+    const res = await api.get(API_URL, { params: { ...paramsDeFiltros(), page: page.value, limit: PER_PAGE } });
 
     logs.value = res.data.data;
     totalPages.value = res.data.totalPages || 1;
     total.value = res.data.total || 0;
   } catch (error) {
     console.error('Error al obtener la bitácora de auditoría:', error);
+    if (error?.response?.status === 400) {
+      Swal.fire({ icon: 'warning', title: 'Filtros no válidos', text: mensajeDeError(error, 'Revise las fechas.') });
+    }
   }
 };
 
 const applyFilters = () => {
+  Object.assign(aplicados, filters);
   page.value = 1;
   getLogs();
+};
+
+/* ── Exportación a PDF ─────────────────────────────────────────────────────
+   El servidor entrega todos los registros de los filtros aplicados y, en la
+   misma petición, deja constancia en la bitácora de quién los descargó. Aquí
+   sólo se arma el documento. */
+const exportarPdf = async () => {
+  exportando.value = true;
+  try {
+    const { data } = await api.get(`${API_URL}/exportar`, { params: paramsDeFiltros() });
+    generarPdf(data);
+
+    // La descarga ya está en la bitácora: se recarga para que se vea.
+    page.value = 1;
+    await getLogs();
+
+    Swal.fire({
+      icon: 'success',
+      title: 'PDF generado',
+      text: `Se exportaron ${data.total.toLocaleString('es-GT')} registro(s). La descarga quedó registrada en la bitácora.`,
+      timer: 3500,
+      showConfirmButton: false,
+    });
+  } catch (error) {
+    console.error('Error al exportar la bitácora:', error);
+    Swal.fire({ icon: 'error', title: 'No se pudo exportar', text: mensajeDeError(error, 'Intente de nuevo en unos minutos.') });
+  } finally {
+    exportando.value = false;
+  }
+};
+
+const generarPdf = ({ data, total: cantidad, filtros, generadoEn, generadoPor }) => {
+  const doc = new jsPDF('landscape');
+  const anchoPag = doc.internal.pageSize.getWidth();
+  const azul = [0, 41, 82];
+  const autor = `${generadoPor?.nombre || 'Usuario'} (${generadoPor?.correo || 'sin correo'})`;
+
+  // --- Banda de título ---
+  doc.setFillColor(...azul);
+  doc.rect(0, 0, anchoPag, 26, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(15);
+  doc.setFont('helvetica', 'bold');
+  doc.text('Bitácora de Auditoría', 14, 12);
+  doc.setFontSize(9);
+  doc.setFont('helvetica', 'normal');
+  doc.text('Ministerio de Educación de Guatemala · Sistema DIGIKAL', 14, 19);
+
+  // --- Datos de la exportación ---
+  doc.setTextColor(71, 85, 105);
+  doc.setFontSize(9);
+  doc.text(`Generado: ${new Date(generadoEn).toLocaleString('es-GT')}`, 14, 33);
+  doc.text(`Generado por: ${autor}`, 14, 38);
+  doc.text(`Filtros: ${filtros}`, 14, 43);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(...azul);
+  doc.text(`${cantidad.toLocaleString('es-GT')} registro(s)`, 14, 49);
+
+  autoTable(doc, {
+    startY: 53,
+    head: [['Fecha/Hora', 'Usuario', 'Correo', 'Acción', 'Módulo', 'Descripción', 'Estado']],
+    body: data.map((r) => ([
+      formatDate(r.createdAt),
+      r.userName || 'Desconocido',
+      r.userEmail || '—',
+      r.action,
+      r.module,
+      r.description || '',
+      r.status === 'SUCCESS' ? 'OK' : 'ERROR',
+    ])),
+    styles: { fontSize: 7, cellPadding: 1.6, overflow: 'linebreak' },
+    headStyles: { fillColor: azul, textColor: 255, fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [232, 238, 244] },
+    columnStyles: {
+      0: { cellWidth: 35 }, // "13/11/2026, 9:43:33 a. m." en una sola línea
+      1: { cellWidth: 28 },
+      2: { cellWidth: 40 },
+      3: { cellWidth: 34 },
+      4: { cellWidth: 24 },
+      6: { cellWidth: 14, halign: 'center' },
+    },
+    margin: { bottom: 16 },
+  });
+
+  // Pie en cada hoja: quién lo generó y "Página X de Y" (el total sólo se
+  // conoce al terminar la tabla).
+  const paginas = doc.internal.getNumberOfPages();
+  for (let i = 1; i <= paginas; i++) {
+    doc.setPage(i);
+    const alto = doc.internal.pageSize.getHeight();
+    doc.setFontSize(7.5);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(148, 163, 184);
+    doc.text(`DIGIKAL · MINEDUC · Documento de uso interno generado por ${autor}`, 14, alto - 8);
+    doc.text(`Página ${i} de ${paginas}`, anchoPag - 14, alto - 8, { align: 'right' });
+  }
+
+  // Fecha local (en-CA da AAAA-MM-DD) para que el nombre no salte de día de
+  // noche, como pasaría con toISOString, que está en UTC.
+  doc.save(`bitacora_auditoria_${new Date().toLocaleDateString('en-CA')}.pdf`);
 };
 
 onMounted(() => {
