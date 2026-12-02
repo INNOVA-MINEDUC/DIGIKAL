@@ -106,7 +106,6 @@ import HomeFooter from "@/components/HomeFooter.vue";
 import { useEstablecimientosStore } from '@/stores/escuelasStore'
 import { computed } from 'vue'
 import GuateMap2 from "@/components/GuateMap2.vue";
-
 const store = useEstablecimientosStore()
 
 const totalEstablecimientos = computed(() => store.totalEstablecimientos)

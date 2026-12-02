@@ -200,7 +200,8 @@ CREATE TABLE IF NOT EXISTS solicitudes_cambio_serie (
                                  ON UPDATE CURRENT_TIMESTAMP,
 
     activa TINYINT GENERATED ALWAYS AS
-        (CASE WHEN estado IN ('pendiente','verificada') THEN 1 ELSE NULL END) STORED,
+        -- 'no_coincide' sigue abierta: se puede volver a verificar.
+        (CASE WHEN estado IN ('pendiente','no_coincide','verificada') THEN 1 ELSE NULL END) STORED,
 
     PRIMARY KEY (id),
     UNIQUE KEY ux_sol_activa (tipo_beneficiario, cod_persona, cod_estab_reportado, activa),
